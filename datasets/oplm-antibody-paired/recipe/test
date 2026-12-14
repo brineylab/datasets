@@ -1,0 +1,102 @@
+#!/usr/bin/env -S python3 -I
+"""recipe/test <out>: exit 0 iff <out> holds a version of this dataset. Reads parquet footers for the files, their
+compression and row counts, then checks the written files themselves: the four levels hold the same training rows, no
+held-out sequence id, amino-acid sequence or person is in any level, the masks fit their sequences, and nothing from
+L2677/L6667. One line per failure, naming the check and its count."""
+import json
+import sys
+import tomllib
+from pathlib import Path
+
+import duckdb
+import pyarrow.parquet as pq
+
+params = tomllib.loads((Path(__file__).parent / "params.toml").read_text())
+paired = params["corpus"] == "paired"
+LEVELS = (100, 99, 95, 90)
+TIERS = ("random", "lineage", "donor")
+SEQ = ["sequence_heavy", "sequence_light"] if paired else ["sequence"]
+MEMBER_SEQ = ["member_sequences_heavy", "member_sequences_light"] if paired else ["member_sequences"]
+MASK = [("sequence_heavy", "cdr_mask_aa_heavy", "locus_heavy"), ("sequence_light", "cdr_mask_aa_light", "locus_light")] if paired else [("sequence", "cdr_mask_aa", "locus")]
+TRAIN_COLUMNS = ["sequence_id", *SEQ, "person_id", "source", "species", "annotator", "member_ids", *MEMBER_SEQ,
+                 "member_person_ids", "member_sources", "member_species", "member_annotators"]
+HELD_COLUMNS = ["sequence_id", *[c for m in MASK for c in m], "person_id", "source", "species", "annotator"]
+NEVER = ("L2677", "L6667")
+out, problems = Path(sys.argv[1]), []
+con = duckdb.connect()
+one = lambda sql: con.execute(sql).fetchone()[0]
+
+files = [f for f in out.rglob("*.parquet") if ".work" not in f.relative_to(out).parts]
+for f in files:
+    meta = pq.ParquetFile(f).metadata
+    codecs = {meta.row_group(i).column(j).compression for i in range(meta.num_row_groups) for j in range(meta.num_columns)}
+    if codecs - {"ZSTD"}:
+        problems.append(f"compression {f.relative_to(out)}: {codecs}")
+    if f.stat().st_size > 200e9:
+        problems.append(f"size {f.relative_to(out)}: {f.stat().st_size}")
+if len(files) >= 100000:
+    problems.append(f"files: {len(files)}")
+manifest = json.loads((out / "manifest.json").read_text())
+
+level = lambda p: f"read_parquet('{out / f'c{p}' / 'train'}/*.parquet')"
+for p in LEVELS:
+    names = pq.ParquetFile(next((out / f"c{p}" / "train").glob("*.parquet"))).schema_arrow.names
+    if names != TRAIN_COLUMNS:
+        problems.append(f"columns c{p}/train: {names}")
+    rows = sum(pq.ParquetFile(f).metadata.num_rows for f in (out / f"c{p}" / "train").glob("*.parquet"))
+    members = one(f"SELECT sum(len(member_ids)) FROM {level(p)}")
+    print(f"c{p}/train: rows {rows} members {members}")
+    if rows != manifest["levels"][f"c{p}"]["rows"] or members != manifest["train_rows"]:
+        problems.append(f"c{p}/train: rows {rows} members {members}, manifest {manifest['levels'][f'c{p}']['rows']} / {manifest['train_rows']}")
+rows = [manifest["levels"][f"c{p}"]["rows"] for p in LEVELS]
+if rows != sorted(rows, reverse=True) or len(set(rows)) != len(rows):
+    problems.append(f"levels are not nested coarser each step: {rows}")
+if one(f"SELECT count(*) FROM {level(100)} WHERE len(member_ids) != len(member_person_ids) OR member_ids[1] != sequence_id"):
+    problems.append("c100: member lists disagree or the representative is not the first member")
+
+ids = []
+for t in TIERS:
+    for side in ("eval", "test"):
+        f = out / f"{t}_{side}.parquet"
+        n = pq.ParquetFile(f).metadata.num_rows if f.is_file() else 0
+        print(f"{f.name}: {n}")
+        if n != 25000:
+            problems.append(f"rows {f.name}: {n} != 25000")
+        names = pq.ParquetFile(f).schema_arrow.names
+        if names != HELD_COLUMNS:
+            problems.append(f"columns {f.name}: {names}")
+        for seq, mask, locus in MASK:
+            bad = one(f"""SELECT count(*) FROM read_parquet('{f}') WHERE length({seq}) != length({mask}) OR NOT regexp_full_match({mask}, '[0-3]+')
+                OR {locus} NOT IN ('IGH', 'IGK', 'IGL') OR species != 'human' OR annotator != 'abstar'""")
+            if bad:
+                problems.append(f"{f.name} {seq}: {bad} rows with a bad mask, locus, species or annotator")
+held = " UNION ALL ".join(f"SELECT sequence_id, {' || \'|\' || '.join(SEQ)} AS s, person_id FROM read_parquet('{out / f'{t}_{side}.parquet'}')"
+                          for t in TIERS for side in ("eval", "test"))
+con.execute(f"CREATE TABLE held AS {held}")
+if one("SELECT count(*) - count(DISTINCT sequence_id) FROM held"):
+    problems.append("a sequence_id is in two held-out files")
+for p in (100, 90):
+    n = one(f"SELECT count(*) FROM (SELECT unnest(member_ids) i FROM {level(p)}) WHERE i IN (SELECT sequence_id FROM held)")
+    if n:
+        problems.append(f"c{p}: {n} held-out ids in training")
+heldout = list(manifest["heldout"])
+for p in (100, 90):
+    n = one(f"SELECT count(*) FROM (SELECT unnest(member_person_ids) i FROM {level(p)}) WHERE i IN ({', '.join(repr(h) for h in heldout)})")
+    if n:
+        problems.append(f"c{p}: {n} training rows of a held-out donor")
+    n = one(f"SELECT count(*) FROM (SELECT unnest(member_person_ids) i FROM {level(p)}) WHERE {' OR '.join(f'i LIKE {chr(39)}%{x}%{chr(39)}' for x in NEVER)}")
+    if n:
+        problems.append(f"c{p}: {n} rows of L2677/L6667")
+if paired:
+    n = one(f"""SELECT count(*) FROM (SELECT unnest(list_zip(member_sequences_heavy, member_sequences_light)) z FROM {level(100)})
+        WHERE (z[1] || '|' || z[2]) IN (SELECT s FROM held)""")
+else:
+    n = one(f"SELECT count(*) FROM (SELECT unnest(member_sequences) s FROM {level(100)}) WHERE s IN (SELECT s FROM held)")
+if n:
+    problems.append(f"c100: {n} training members with a held-out amino-acid sequence")
+print("pins", manifest["annotation"]["abstar_version"], manifest["annotation"]["germline_sha256"])
+if manifest["annotation"]["abstar_version"] != "1.1.0":
+    problems.append(f"abstar version {manifest['annotation']['abstar_version']}")
+for line in problems:
+    print("FAIL", line)
+sys.exit(1 if problems else 0)

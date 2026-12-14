@@ -1,0 +1,188 @@
+#!/usr/bin/env -S python3 -I
+"""recipe/build <out>: lays the OPLM antibody corpus rebuild out as a dataset. Reads the staged build under params `stage`
+(every person's abstar 1.1.0 or OAS-IgBLAST shard and the splits stage's assignment table) and writes, for each nested
+clustering level, a train folder of cluster rows (the representative, then every member), the six held-out files, a
+per-person table and a manifest counted from the written files.
+
+Stage A copies the training rows of consecutive shards into hash buckets of their c90 cluster (nested levels never cross
+a c90 cluster, so a bucket holds whole clusters at every level). Stage B turns one bucket at a time into the four levels'
+shards. Both live under <out>/.work/ and a finished piece is skipped on rerun.
+"""
+import hashlib
+import json
+import os
+import sys
+import tomllib
+from pathlib import Path
+
+import duckdb
+import pyarrow.parquet as pq
+
+params = tomllib.loads((Path(__file__).parent / "params.toml").read_text())
+out = Path(sys.argv[1]).resolve()
+work = out / ".work"
+stage = Path(params["stage"])
+corpus = params["corpus"]
+paired = corpus == "paired"
+cpus = len(os.sched_getaffinity(0))
+LEVELS = (100, 99, 95, 90)
+TIERS = {"tier_random": "random", "tier_lineage": "lineage", "tier_donor": "donor"}
+NEVER = ("L2677", "L6667")  # reserved for cross-model comparison: never in the corpus, never published
+NONHUMAN = "oas_nonhuman-"
+AA = ["aa_heavy", "aa_light"] if paired else ["aa"]
+META = ["person_id", "source", "species", "annotator"]
+if params["limit"]:
+    raise SystemExit("limit is for a developer's dry run; it is not implemented in this recipe")
+
+
+def connect() -> duckdb.DuckDBPyConnection:
+    (work / "duckdb").mkdir(parents=True, exist_ok=True)
+    con = duckdb.connect()
+    con.execute(f"SET threads = {cpus}; SET temp_directory = '{work / 'duckdb'}'; SET preserve_insertion_order = false")
+    return con
+
+
+def copy(con, sql: str, path: Path, row_group: int = 100000) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".partial")
+    con.execute(f"COPY ({sql}) TO '{part}' (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE {row_group})")
+    part.replace(path)
+
+
+con = connect()
+g = stage / "global"
+index = sorted(p.name for p in (g / corpus / "index").glob("*.parquet"))
+stamp = hashlib.md5("\n".join(index).encode()).hexdigest()[:12]
+assign = g / corpus / "splits" / stamp / "assign.parquet"
+assert assign.is_file(), assign
+shards = [s for (s,) in con.execute(f"SELECT DISTINCT shard FROM read_parquet('{assign}') ORDER BY 1").fetchall()]
+assert [s.replace("/", "-") + ".parquet" for s in shards] == index, "assignment and index disagree"
+path = {s: stage / "shards" / s / "post_filter.parquet" for s in shards}
+complete = {s: json.loads((stage / "shards" / s / "complete.json").read_text()) for s in shards}
+pins = {(c["annotator"], c["abstar_version"], c["germline_name"], c["germline_sha256"]) for c in complete.values()}
+# one abstar version and one germline database across every abstar shard; the other annotator is OAS's own IgBLAST
+assert len({p[1:] for p in pins if p[0] == "abstar"}) == 1, pins
+assert not any(n in c["person_id"] for c in complete.values() for n in NEVER)
+counts = dict(con.execute(f"SELECT shard, count(*) FROM read_parquet('{assign}') WHERE train GROUP BY 1").fetchall())
+train_rows = sum(counts.values())
+buckets = -(-train_rows // params["bucket_rows"])
+print("train rows", train_rows, "buckets", buckets, flush=True)
+
+species = lambda s: "lower(split_part(person_id, '|', 2))" if s.startswith(NONHUMAN) else "'human'"
+annotator = lambda s: "oas-igblast" if s.startswith(NONHUMAN) else "abstar"
+AA_SQL = {"aa_heavy": "p.sequence_vdj_aa_heavy", "aa_light": "p.sequence_vdj_aa_light", "aa": "p.sequence_vdj_aa"}
+
+# Stage A: a pack is consecutive shards holding about pack_rows training rows
+packs, cur, held = [], [], 0
+for s in shards:
+    if not counts.get(s):
+        continue
+    cur.append(s)
+    held += counts[s]
+    if held >= params["pack_rows"]:
+        packs.append(cur)
+        cur, held = [], 0
+if cur:
+    packs.append(cur)
+for n, pack in enumerate(packs):
+    target = work / "slim" / f"{n:05d}"
+    if (target / ".done").is_file():
+        continue
+    segments = [f"""SELECT a.sequence_id, a.person_id, p.source, {species(s)} AS species, '{annotator(s)}' AS annotator,
+            {', '.join(f'{AA_SQL[c]} AS {c}' for c in AA)}, a.c100, a.c99, a.c95, a.c90,
+            {', '.join(f'a.rep_c{p}' for p in LEVELS)}, md5_number_lower(a.c90::VARCHAR) % {buckets} AS bucket
+        FROM read_parquet('{path[s]}', file_row_number = true) p
+        JOIN (SELECT * FROM read_parquet('{assign}') WHERE shard = '{s}' AND train) a ON a.row = p.file_row_number""" for s in pack]
+    target.mkdir(parents=True, exist_ok=True)
+    con.execute(f"""COPY ({' UNION ALL '.join(segments)}) TO '{target}' (FORMAT parquet, COMPRESSION zstd,
+        PARTITION_BY (bucket), OVERWRITE_OR_IGNORE)""")
+    (target / ".done").touch()
+    print("pack", n, len(packs), flush=True)
+
+# Stage B: one bucket of whole clusters becomes that bucket's shards at all four levels
+LIST = lambda col, p: f"list({col} ORDER BY NOT rep_c{p}, md5(sequence_id)) AS member_{col}"
+for b in range(buckets):
+    if (work / "buckets" / f"{b:05d}.done").is_file():
+        continue
+    files = sorted((work / "slim").glob(f"*/bucket={b}/*.parquet"))
+    con.execute(f"CREATE OR REPLACE TABLE bk AS SELECT * FROM read_parquet({json.dumps([str(f) for f in files])})")
+    for p in LEVELS:
+        cols = ", ".join(LIST(c, p) for c in ["sequence_id", "person_id", "source", "species", "annotator", *AA])
+        first = ", ".join(f"member_{c}[1] AS {c}" for c in ["person_id", "source", "species", "annotator"])
+        reps = ", ".join(f"member_{c}[1] AS sequence{c[2:]}" for c in AA)
+        members = ", ".join(f"member_{c} AS member_sequences{c[2:]}" for c in AA)
+        meta = ", ".join(f"member_{c} AS member_{c}{'' if c == 'species' else 's'}" for c in ["person_id", "source", "species", "annotator"])
+        con.execute(f"""CREATE OR REPLACE TABLE lv AS SELECT row_number() OVER (ORDER BY md5(c{p}::VARCHAR || '1')) - 1 AS k,
+            member_sequence_id[1] AS sequence_id, {reps}, {first}, member_sequence_id AS member_ids, {members}, {meta}
+            FROM (SELECT c{p}, {cols} FROM bk GROUP BY c{p})""")
+        for k in range(-(-con.execute("SELECT count(*) FROM lv").fetchone()[0] // params["shard_rows"])):
+            copy(con, f"SELECT * EXCLUDE (k) FROM lv WHERE k // {params['shard_rows']} = {k} ORDER BY k",
+                 out / f"c{p}" / "train" / f"shard-{b * 100 + k:05d}.parquet", 10000)
+    (work / "buckets").mkdir(exist_ok=True)
+    (work / "buckets" / f"{b:05d}.done").touch()
+    print("bucket", b, buckets, flush=True)
+con.execute("DROP TABLE IF EXISTS bk; DROP TABLE IF EXISTS lv")
+
+# the six held-out files: the sequence, its locus and CDR mask, and the row's provenance
+HELD = {"sequence": "sequence_vdj_aa", "locus": "locus", "cdr_mask_aa": "cdr_mask_aa"}
+if paired:
+    HELD = {f"{k}_{c}": f"{v}_{c}" for c in ("heavy", "light") for k, v in HELD.items()}
+for t, short in TIERS.items():
+    for side in ("eval", "test"):
+        target = out / f"{short}_{side}.parquet"
+        if target.is_file():
+            continue
+        segments = []
+        for (s,) in con.execute(f"SELECT DISTINCT shard FROM read_parquet('{assign}') WHERE {t} = '{side}' ORDER BY 1").fetchall():
+            segments.append(f"""SELECT a.sequence_id, {', '.join(f'p.{v} AS {k}' for k, v in HELD.items())}, a.person_id,
+                    p.source, {species(s)} AS species, '{annotator(s)}' AS annotator
+                FROM read_parquet('{path[s]}', file_row_number = true) p
+                JOIN (SELECT * FROM read_parquet('{assign}') WHERE shard = '{s}' AND {t} = '{side}') a ON a.row = p.file_row_number""")
+        copy(con, f"SELECT * FROM ({' UNION ALL '.join(segments)}) ORDER BY sequence_id", target)
+
+# per person, from the shard step and the training rows written above
+slim = f"read_parquet('{work / 'slim'}/*/*/*.parquet')"
+roles = json.loads((g / "heldout.json").read_text())["roles"]
+people = [{"shard": s, "person_id": c["person_id"], "route": c["route"], "annotator": c["annotator"], "abstar_version": c["abstar_version"],
+           "germline_name": c["germline_name"], "germline_sha256": c["germline_sha256"], "input_rows": c["input_rows"],
+           "post_filter_rows": c["post_filter_rows"], "deduplicated_rows": c["deduplicated_rows"]} for s, c in complete.items()]
+(work / "people.json").write_text(json.dumps(people))
+con.execute(f"CREATE OR REPLACE TABLE shard_people AS SELECT * FROM read_json_auto('{work / 'people.json'}')")
+con.execute(f"CREATE OR REPLACE TABLE train_by_person AS SELECT person_id, any_value(source) source, any_value(species) species, count(*) train_rows FROM {slim} GROUP BY 1")
+con.execute("CREATE OR REPLACE TABLE roles AS SELECT * FROM (VALUES " + ", ".join(f"('{p}', '{r}')" for p, r in roles.items()) + ") t(person_id, role)")
+copy(con, """SELECT s.*, x.source, x.species, coalesce(r.role, 'train') AS role, coalesce(x.train_rows, 0) train_rows
+    FROM shard_people s LEFT JOIN train_by_person x USING (person_id) LEFT JOIN roles r USING (person_id) ORDER BY s.person_id""",
+     out / "people.parquet")
+
+one = lambda sql: con.execute(sql).fetchone()[0]
+level = lambda p: f"read_parquet('{out / f'c{p}' / 'train'}/*.parquet')"
+splits = json.loads((g / f"splits-{corpus}.json").read_text())
+people_t = f"read_parquet('{out / 'people.parquet'}')"
+first_pin = next(p for p in sorted(pins, key=str) if p[0] == "abstar")
+manifest = {
+    "dataset": f"oplm-antibody-{corpus}", "corpus": corpus,
+    "annotation": {"abstar_version": first_pin[1], "germline_database": first_pin[2], "germline_sha256": first_pin[3], "shards": len(shards),
+                   "shards_by_annotator": con.execute(f"SELECT annotator, abstar_version, germline_name, germline_sha256, count(*) FROM {people_t} GROUP BY ALL").fetchall()},
+    "input_rows": one(f"SELECT sum(input_rows) FROM {people_t}"),
+    "removed": {"paper_filter": one(f"SELECT sum(input_rows - post_filter_rows) FROM {people_t}"),
+                "within_person_duplicates": one(f"SELECT sum(post_filter_rows - deduplicated_rows) FROM {people_t}"),
+                "cross_person_duplicates": splits["duplicates_removed"],
+                "eval_test_c100_and_lineage_screen": splits["screened_out_of_train"], "class_ceiling": splits["class_ceiling"]["dropped"]},
+    "train_rows": one(f"SELECT sum(train_rows) FROM {people_t}"),
+    "train_people": one(f"SELECT count(*) FROM {people_t} WHERE train_rows > 0"),
+    "train_by_source": con.execute(f"SELECT source, species, annotator, count(*) people, sum(train_rows) FROM {people_t} WHERE train_rows > 0 GROUP BY ALL ORDER BY ALL").fetchall(),
+    "levels": {f"c{p}": {"rows": one(f"SELECT count(*) FROM {level(p)}"), "members": one(f"SELECT sum(len(member_ids)) FROM {level(p)}"),
+                         "files": len(list((out / f'c{p}' / 'train').glob('*.parquet')))} for p in LEVELS},
+    "tiers": {short: {side: con.execute(f"""SELECT count(*), count(DISTINCT person_id), count(DISTINCT species), count(DISTINCT source)
+                FROM read_parquet('{out / f'{short}_{side}.parquet'}')""").fetchone() for side in ("eval", "test")} for short in TIERS.values()},
+    "tiers_from": splits["tiers_from"], "heldout": roles,
+    "heldout_in_this_corpus": con.execute(f"SELECT person_id, role, input_rows, deduplicated_rows FROM {people_t} WHERE role != 'train' ORDER BY role, person_id").fetchall(),
+    "never_published": list(NEVER),
+    "bytes": sum(f.stat().st_size for f in out.rglob("*.parquet") if ".work" not in f.parts),
+}
+(out / "manifest.json").write_text(json.dumps(manifest, indent=1, default=str) + "\n")
+for p in LEVELS:
+    print(f"rows c{p}/train:", manifest["levels"][f"c{p}"]["rows"])
+for f in sorted(out.glob("*_*.parquet")):
+    print(f"rows {f.name}:", pq.ParquetFile(f).metadata.num_rows)
+print(json.dumps(manifest, indent=1, default=str))
