@@ -60,7 +60,7 @@ shards = sorted(f"{f.name}/{d.name}" for f in (stage / "shards").iterdir() for d
 assert sorted(s.replace("/", "-") + ".parquet" for s in shards) == index, "shards and index disagree"
 assigned = {s for (s,) in con.execute(f"SELECT DISTINCT shard FROM read_parquet('{assign}')").fetchall()}
 assert assigned <= set(shards), "assignment names a shard the index lacks"
-species = lambda s: "lower(split_part(person_id, '|', 2))" if s.startswith(NONHUMAN) else "'human'"
+species = lambda s: "lower(split_part(a.person_id, '|', 2))" if s.startswith(NONHUMAN) else "'human'"
 annotator = lambda s: "oas-igblast" if s.startswith(NONHUMAN) else "abstar"
 path = {s: stage / "shards" / s / "post_filter.parquet" for s in shards}
 complete = {s: json.loads((stage / "shards" / s / "complete.json").read_text()) for s in shards}
