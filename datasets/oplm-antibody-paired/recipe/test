@@ -36,7 +36,7 @@ for f in files:
         problems.append(f"size {f.relative_to(out)}: {f.stat().st_size}")
 if len(files) >= 100000:
     problems.append(f"files: {len(files)}")
-manifest = json.loads((out / "manifest.json").read_text())
+manifest = json.loads(pq.read_table(out / "manifest.parquet")["manifest"][0].as_py())
 
 level = lambda p: f"read_parquet('{out / f'c{p}' / 'train'}/*.parquet')"
 for p in LEVELS:

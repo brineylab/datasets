@@ -16,6 +16,7 @@ import tomllib
 from pathlib import Path
 
 import duckdb
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 params = tomllib.loads((Path(__file__).parent / "params.toml").read_text())
@@ -183,7 +184,8 @@ manifest = {
     "never_published": list(NEVER),
     "bytes": sum(f.stat().st_size for f in out.rglob("*.parquet") if ".work" not in f.parts),
 }
-(out / "manifest.json").write_text(json.dumps(manifest, indent=1, default=str) + "\n")
+# the Hub keeps small non-parquet files out of LFS, where check cannot prove their sha256: the manifest is a one-cell parquet
+pq.write_table(pa.table({"manifest": [json.dumps(manifest, indent=1, default=str)]}), out / "manifest.parquet", compression="zstd")
 for p in LEVELS:
     print(f"rows c{p}/train:", manifest["levels"][f"c{p}"]["rows"])
 for f in sorted(out.glob("*_*.parquet")):

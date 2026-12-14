@@ -22,7 +22,7 @@ c99/train/ …  c95/train/ …  c90/train/ …
 random_eval.parquet   random_test.parquet
 lineage_eval.parquet  lineage_test.parquet
 donor_eval.parquet    donor_test.parquet
-people.parquet  manifest.json
+people.parquet  manifest.parquet
 ```
 
 - **`c{100,99,95,90}/train/`**: one row per MMseqs2 linclust cluster (version 1, amino acids of the variable domain, nested 100 → 99 → 95 → 90). Columns:
@@ -34,19 +34,19 @@ people.parquet  manifest.json
 - **Held-out files**, 25,000 rows each, columns `sequence_id`, `sequence_heavy`, `locus_heavy`, `cdr_mask_aa_heavy`, `sequence_light`, `locus_light`, `cdr_mask_aa_light`, `person_id`, `source`, `species`, `annotator`. Each `cdr_mask_aa_*` is one digit per residue of its chain's `sequence_*`: `0` framework, `1`, `2`, `3` the CDR.
   - `random`: whole c90 clusters of training donors; no training row shares their c90 cluster.
   - `lineage`: whole heavy-chain lineages of training donors; no training row shares a lineage with them. Lineages are heavy-chain only.
-  - `donor`: held-out donors' rows; `eval` from the selection donors and `test` from the reporting donors, listed in `manifest.json`.
+  - `donor`: held-out donors' rows; `eval` from the selection donors and `test` from the reporting donors, listed in `manifest.parquet`.
   The three tiers are exactly the earlier AbLM corpora's paired tiers (campaign cd7aeb4e), matched into this build by nucleotide key. The lineage tier is heavy-chain only; the donor tier's four donors are `hdflujoy` D316135 and D340608 and `sahd` 212-30-0008-0 and 212-30-0003-0.
 
   Nothing that shares a c100 cluster or a lineage with an eval or test row is in training. Every held-out row is human.
 - **`people.parquet`**: one row per person: route, annotator, abstar version, germline database and its sha256, rows in, after the filter and after the within-person dedup, role (`train`, `selection`, `reporting`) and training rows.
-- **`manifest.json`**: every count, taken from the written files and the build's stage records: annotation pins, rows removed by each step, training rows by source, species and annotator, each level's clusters and members, each tier's rows, people and species, and the held-out donors.
+- **`manifest.parquet`**: one cell, `manifest`, holding the JSON of every count, taken from the written files and the build's stage records: annotation pins, rows removed by each step, training rows by source, species and annotator, each level's clusters and members, each tier's rows, people and species, and the held-out donors.
 
 ## Reading it
 
 ```python
 from huggingface_hub import snapshot_download
 path = snapshot_download("brineylab/oplm-antibody-paired", repo_type="dataset", revision="v1.0.0",
-                         allow_patterns=["c90/train/*", "*_eval.parquet", "*_test.parquet", "manifest.json"])
+                         allow_patterns=["c90/train/*", "*_eval.parquet", "*_test.parquet", "manifest.parquet"])
 ```
 
 To drop a source or a species, filter the rows (or the `member_*` lists) on `source` or `species`.
@@ -60,7 +60,7 @@ To drop a source or a species, filter the rows (or the `member_*` lists) on `sou
 **Steps**, one job in `datascience@1.2.0`, staged under `<out>/.work/` so a rerun skips a finished piece:
 1. **Stage A:** the training rows of consecutive shards (about `pack_rows` each) are written partitioned by a hash bucket of their c90 cluster. The levels are nested, so a bucket holds whole clusters at every level.
 2. **Stage B:** one bucket at a time, each level's clusters are aggregated into a representative and its members, shuffled by `md5` of the cluster id and cut into shards of `shard_rows`.
-3. The held-out files, `people.parquet` and `manifest.json` are written from the assignment table and the shards.
+3. The held-out files, `people.parquet` and `manifest.parquet` are written from the assignment table and the shards.
 
 `params.toml`: `corpus`, `stage`, `shard_rows = 1000000`, `bucket_rows = 30000000`, `pack_rows = 25000000`, `limit = 0`.
 
@@ -75,5 +75,5 @@ Measured on the build: see the record. The staged build's shards and global stag
 - **L2677 and L6667 are never in the dataset**, in any form: they are reserved for cross-model comparison.
 - **Non-human rows are training data only:** every held-out row is human and abstar-annotated.
 - **The clustering is split for memory:** the paired set (about 5.7M pairs) clustered in one piece at every level, with linclust version 1 on the concatenated heavy and light variable-domain amino acids.
-- **Training rows exclude** every row sharing a c100 cluster or a lineage with an eval or test row, and a nucleotide sequence already held by another person is kept once (held-out donors keep their copy). `manifest.json` counts both.
+- **Training rows exclude** every row sharing a c100 cluster or a lineage with an eval or test row, and a nucleotide sequence already held by another person is kept once (held-out donors keep their copy). `manifest.parquet` counts both.
 - **Annotation quality filter:** `productive`, `vj_in_frame`, no stop codon, `locus` in IGH/IGK/IGL and the region fields non-null; the manifest counts what it removed.
