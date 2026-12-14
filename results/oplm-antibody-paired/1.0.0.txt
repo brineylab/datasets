@@ -3,12 +3,12 @@ dataset: oplm-antibody-paired
 version: 1.0.0
 hub: brineylab/oplm-antibody-paired
 branch: candidate-e590d50afaefe7819cb1df6a3feccdc624d2295c
-commit: 27a7eb19715f92f70681c8bfdae91eddd10c3411
+commit: 6f0a3efb955a4071aaab1e581f1b25fbc17d4723
 tree: e590d50afaefe7819cb1df6a3feccdc624d2295c
 tools: datascience@1.2.0
 runner: sbatch --partition=cpu --cpus-per-task=32 --mem=250G --time=12:00:00
 host: bcr.scripps.edu
-started: 2026-12-14T18:41:44Z
+started: 2026-12-14T18:47:22Z
 exit: 0
 ---
 pyxis: importing docker image: ghcr.io#brineylab/toolshed/datascience:1.2.0
@@ -268,4 +268,4 @@ file manifest.parquet 14902 ba7556487cc4c3ff9bc3a035f2912360270d7dacc8934e37b051
 file people.parquet 18087 3e496ee545b5e43b304d69e8a6cdf03dc51b1a81fc96664f8ddfff346efc6936
 file random_eval.parquet 1518177 046fc2acafa30ce8c89b16a6e88db4d19550792e4441ed8ea680f117d18320c8
 file random_test.parquet 1515966 fc5cd3ea1f16115b5d771e078e39ecec26c46708bd5a94673637f982819e9734
-commit: 27a7eb19715f92f70681c8bfdae91eddd10c3411
+commit: 6f0a3efb955a4071aaab1e581f1b25fbc17d4723
