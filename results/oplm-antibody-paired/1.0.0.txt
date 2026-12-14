@@ -3,12 +3,12 @@ dataset: oplm-antibody-paired
 version: 1.0.0
 hub: brineylab/oplm-antibody-paired
 branch: candidate-e590d50afaefe7819cb1df6a3feccdc624d2295c
-commit: 6f0a3efb955a4071aaab1e581f1b25fbc17d4723
+commit: 4d80453526e4ac78008cfa0bfaeac52a343de3d1
 tree: e590d50afaefe7819cb1df6a3feccdc624d2295c
 tools: datascience@1.2.0
 runner: sbatch --partition=cpu --cpus-per-task=32 --mem=250G --time=12:00:00
 host: bcr.scripps.edu
-started: 2026-12-14T18:47:22Z
+started: 2026-12-14T18:54:07Z
 exit: 0
 ---
 pyxis: importing docker image: ghcr.io#brineylab/toolshed/datascience:1.2.0
@@ -36,18 +36,18 @@ rows random_test.parquet: 25000
   "shards": 548,
   "shards_by_annotator": [
    [
-    "abstar",
-    "1.1.0",
-    "human",
-    "32043e8ebf5b87964366f77d05934977ac0e921ab53b862da29943a70e4c1a7e",
-    541
-   ],
-   [
     "oas-igblast",
     null,
     "OAS IgBLAST",
     null,
     7
+   ],
+   [
+    "abstar",
+    "1.1.0",
+    "human",
+    "32043e8ebf5b87964366f77d05934977ac0e921ab53b862da29943a70e4c1a7e",
+    541
    ]
   ]
  },
@@ -264,8 +264,8 @@ file donor_eval.parquet 1440067 2635f6249d200ac12342604fbf948b8588220b43b7fb1db0
 file donor_test.parquet 1338204 79d1007f3dae4e1044799f0ad56324fa8300aa48c253a6f3dc85ddb10d5ac81e
 file lineage_eval.parquet 1443822 ac2f89af011945f18ef1c19148214b748bfe1a803d974a950b27bc5386bd937b
 file lineage_test.parquet 1449025 3b9b58a999d5f0709de8a91705c84412e27ea4f2f50d792d7e9b7ed6695bdc06
-file manifest.parquet 14902 ba7556487cc4c3ff9bc3a035f2912360270d7dacc8934e37b0519f302f2dcda5
+file manifest.parquet 14904 81718003e1f3820a6a11fd1874bf158c2d0dbf0d367fde2ab201d1ae33dd5ec2
 file people.parquet 18087 3e496ee545b5e43b304d69e8a6cdf03dc51b1a81fc96664f8ddfff346efc6936
 file random_eval.parquet 1518177 046fc2acafa30ce8c89b16a6e88db4d19550792e4441ed8ea680f117d18320c8
 file random_test.parquet 1515966 fc5cd3ea1f16115b5d771e078e39ecec26c46708bd5a94673637f982819e9734
-commit: 6f0a3efb955a4071aaab1e581f1b25fbc17d4723
+commit: 4d80453526e4ac78008cfa0bfaeac52a343de3d1
