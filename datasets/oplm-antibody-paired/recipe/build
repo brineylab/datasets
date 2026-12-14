@@ -60,9 +60,11 @@ shards = sorted(f"{f.name}/{d.name}" for f in (stage / "shards").iterdir() for d
 assert sorted(s.replace("/", "-") + ".parquet" for s in shards) == index, "shards and index disagree"
 assigned = {s for (s,) in con.execute(f"SELECT DISTINCT shard FROM read_parquet('{assign}')").fetchall()}
 assert assigned <= set(shards), "assignment names a shard the index lacks"
+species = lambda s: "lower(split_part(person_id, '|', 2))" if s.startswith(NONHUMAN) else "'human'"
+annotator = lambda s: "oas-igblast" if s.startswith(NONHUMAN) else "abstar"
 path = {s: stage / "shards" / s / "post_filter.parquet" for s in shards}
 complete = {s: json.loads((stage / "shards" / s / "complete.json").read_text()) for s in shards}
-pins = {(c["annotator"], c["abstar_version"], c["germline_name"], c["germline_sha256"]) for c in complete.values()}
+pins = {(annotator(s), c["abstar_version"], c["germline_name"], c["germline_sha256"]) for s, c in complete.items()}
 # one abstar version and one germline database across every abstar shard; the other annotator is OAS's own IgBLAST
 assert len({p[1:] for p in pins if p[0] == "abstar"}) == 1, pins
 assert not any(n in c["person_id"] for c in complete.values() for n in NEVER)
@@ -71,8 +73,6 @@ train_rows = sum(counts.values())
 buckets = -(-train_rows // params["bucket_rows"])
 print("train rows", train_rows, "buckets", buckets, flush=True)
 
-species = lambda s: "lower(split_part(person_id, '|', 2))" if s.startswith(NONHUMAN) else "'human'"
-annotator = lambda s: "oas-igblast" if s.startswith(NONHUMAN) else "abstar"
 AA_SQL = {"aa_heavy": "p.sequence_vdj_aa_heavy", "aa_light": "p.sequence_vdj_aa_light", "aa": "p.sequence_vdj_aa"}
 
 # Stage A: a pack is consecutive shards holding about pack_rows training rows
@@ -146,7 +146,7 @@ for t, short in TIERS.items():
 # per person, from the shard step and the training rows written above
 slim = f"read_parquet('{work / 'slim'}/*/*/*.parquet')"
 roles = json.loads((g / "heldout.json").read_text())["roles"]
-people = [{"shard": s, "person_id": c["person_id"], "route": c["route"], "annotator": c["annotator"], "abstar_version": c["abstar_version"],
+people = [{"shard": s, "person_id": c["person_id"], "route": c["route"], "annotator": annotator(s), "abstar_version": c["abstar_version"],
            "germline_name": c["germline_name"], "germline_sha256": c["germline_sha256"], "input_rows": c["input_rows"],
            "post_filter_rows": c["post_filter_rows"], "deduplicated_rows": c["deduplicated_rows"]} for s, c in complete.items()]
 (work / "people.json").write_text(json.dumps(people))
