@@ -1,0 +1,269 @@
+---
+dataset: oplm-antibody-paired
+version: 1.0.0
+hub: brineylab/oplm-antibody-paired
+branch: candidate-d072bf25e2af8decd5a49a4e9c7cd5cf94bb7ea0
+commit: 0aea8a69acd164bf792fc199a8c3ed2d265905ab
+tree: d072bf25e2af8decd5a49a4e9c7cd5cf94bb7ea0
+tools: datascience@1.2.0
+runner: sbatch --partition=cpu --cpus-per-task=32 --mem=250G --time=12:00:00
+host: bcr.scripps.edu
+started: 2026-12-14T18:30:30Z
+exit: 0
+---
+pyxis: importing docker image: ghcr.io#brineylab/toolshed/datascience:1.2.0
+pyxis: imported docker image: ghcr.io#brineylab/toolshed/datascience:1.2.0
+train rows 8407230 buckets 1
+rows c100/train: 5718151
+rows c99/train: 5596118
+rows c95/train: 5424591
+rows c90/train: 5105529
+rows donor_eval.parquet: 25000
+rows donor_test.parquet: 25000
+rows lineage_eval.parquet: 25000
+rows lineage_test.parquet: 25000
+rows random_eval.parquet: 25000
+rows random_test.parquet: 25000
+{
+ "dataset": "oplm-antibody-paired",
+ "corpus": "paired",
+ "annotation": {
+  "abstar_version": "1.1.0",
+  "germline_database": "human",
+  "germline_sha256": "32043e8ebf5b87964366f77d05934977ac0e921ab53b862da29943a70e4c1a7e",
+  "shards": 548,
+  "shards_by_annotator": [
+   [
+    "oas-igblast",
+    null,
+    "OAS IgBLAST",
+    null,
+    7
+   ],
+   [
+    "abstar",
+    "1.1.0",
+    "human",
+    "32043e8ebf5b87964366f77d05934977ac0e921ab53b862da29943a70e4c1a7e",
+    541
+   ]
+  ]
+ },
+ "input_rows": 10077011,
+ "removed": {
+  "paper_filter": 756640,
+  "within_person_duplicates": 570388,
+  "cross_person_duplicates": 6666,
+  "eval_test_c100_and_lineage_screen": 70752,
+  "class_ceiling": 0
+ },
+ "train_rows": 8407230,
+ "train_people": 543,
+ "train_by_source": [
+  [
+   "OAS paired",
+   "human",
+   "abstar",
+   94,
+   2120852
+  ],
+  [
+   "OAS paired non-human",
+   "mouse_balb/c",
+   "oas-igblast",
+   2,
+   17095
+  ],
+  [
+   "OAS paired non-human",
+   "mouse_c57bl/6",
+   "oas-igblast",
+   2,
+   11100
+  ],
+  [
+   "OAS paired non-human",
+   "rat_sd",
+   "oas-igblast",
+   3,
+   55934
+  ],
+  [
+   "PairedAbNGS",
+   "human",
+   "abstar",
+   411,
+   4882247
+  ],
+  [
+   "internal paired",
+   "human",
+   "abstar",
+   31,
+   1320002
+  ]
+ ],
+ "levels": {
+  "c100": {
+   "rows": 5718151,
+   "members": 8407230,
+   "files": 6
+  },
+  "c99": {
+   "rows": 5596118,
+   "members": 8407230,
+   "files": 6
+  },
+  "c95": {
+   "rows": 5424591,
+   "members": 8407230,
+   "files": 6
+  },
+  "c90": {
+   "rows": 5105529,
+   "members": 8407230,
+   "files": 6
+  }
+ },
+ "tiers": {
+  "random": {
+   "eval": [
+    25000,
+    184,
+    1,
+    3
+   ],
+   "test": [
+    25000,
+    181,
+    1,
+    3
+   ]
+  },
+  "lineage": {
+   "eval": [
+    25000,
+    182,
+    1,
+    3
+   ],
+   "test": [
+    25000,
+    192,
+    1,
+    3
+   ]
+  },
+  "donor": {
+   "eval": [
+    25000,
+    4,
+    1,
+    1
+   ],
+   "test": [
+    25000,
+    4,
+    1,
+    1
+   ]
+  }
+ },
+ "tiers_from": "/mnt/data/shared/flyloft/smburbach/antibody-corpus-rebuild/antibody-corpus-rebuild-cd7aeb4e/data/global",
+ "heldout": {
+  "OAS:Waltari_2018|Subject-BD6": "selection",
+  "OAS:Buchheim_2020|COS4": "selection",
+  "OAS:Ghraichy_2020|C.048.1": "selection",
+  "OAS:Meng_2017|Subject-D149": "selection",
+  "OAS:Buchheim_2020|COS5": "selection",
+  "OAS:Waltari_2018|Subject-BD3h": "reporting",
+  "OAS:Rubelt_2016|Subject-TW03A": "reporting",
+  "OAS:Ghraichy_2020|C.063.1": "reporting",
+  "OAS:Kuri-Cervantes_2020|Subject-H4": "reporting",
+  "OAS:Schanz_2014|Donor-HD3": "reporting",
+  "OAS:Bernat_2019_2|A013": "reporting",
+  "OAS:Bernat_2019_2|A002": "reporting",
+  "OAS:Vander_Heiden_2017|HD07": "reporting",
+  "OAS:Corcoran_2016|H1": "reporting",
+  "OAS:Sheng_2017|LP32647": "reporting",
+  "internal:hdflujoy|D316135": "selection",
+  "internal:sahd|212-30-0008-0": "selection",
+  "internal:hdflujoy|D340608": "reporting",
+  "internal:sahd|212-30-0003-0": "reporting"
+ },
+ "heldout_in_this_corpus": [
+  [
+   "internal:hdflujoy|D340608",
+   "reporting",
+   55051,
+   54541
+  ],
+  [
+   "internal:sahd|212-30-0003-0",
+   "reporting",
+   27042,
+   26687
+  ],
+  [
+   "internal:hdflujoy|D316135",
+   "selection",
+   60673,
+   59249
+  ],
+  [
+   "internal:sahd|212-30-0008-0",
+   "selection",
+   25198,
+   24864
+  ]
+ ],
+ "never_published": [
+  "L2677",
+  "L6667"
+ ],
+ "bytes": 3222947425
+}
+c100/train: rows 5718151 members 8407230
+c99/train: rows 5596118 members 8407230
+c95/train: rows 5424591 members 8407230
+c90/train: rows 5105529 members 8407230
+random_eval.parquet: 25000
+random_test.parquet: 25000
+lineage_eval.parquet: 25000
+lineage_test.parquet: 25000
+donor_eval.parquet: 25000
+donor_test.parquet: 25000
+pins 1.1.0 32043e8ebf5b87964366f77d05934977ac0e921ab53b862da29943a70e4c1a7e
+file c100/train/shard-00000.parquet 145492995 e65fd2204b5131411fb410ddb6d9b32a45e596e006ee3a63ef835428db03ac2c
+file c100/train/shard-00001.parquet 145562008 12e1d8525ee5c412000b5a8ca0872d372f6f5f3fe4ca1d7619015492a308e1c8
+file c100/train/shard-00002.parquet 145456929 3e1a909c9cde1803d70b51fa96b395d0e3c9d89537768e4265510d0d68a92ab6
+file c100/train/shard-00003.parquet 145732170 84ba60558d9f26fb5eef28497fd8cb88d50a14031156c6379cef878b87c1e1a4
+file c100/train/shard-00004.parquet 145465563 d4d3eeca2df73f86feb5cacd5353d3cc82e31ed7b3e5130673b92cde695a3ca4
+file c100/train/shard-00005.parquet 104396489 a6a78c6fe0aeed1d58843556714bc23ce4958ecc921f2cf336ebd7a79f99371e
+file c90/train/shard-00000.parquet 150098436 134d1a44e5f3a7c7ec2fc96b03e023e6bd0aa27d7f1a758940632535cbd89c40
+file c90/train/shard-00001.parquet 150374785 959fc1975949fac0d3bc5951a42cde8941dc82d4ec3992d0b2755abdc66e7371
+file c90/train/shard-00002.parquet 150135253 729b821a61dc892a46372e97be4f766c51d94cab36742071e48729d3344a874d
+file c90/train/shard-00003.parquet 150266784 6bc2b2c2c426e672c8d6cca50d68dfe013371fa53cb337d95189f56a82db94c6
+file c90/train/shard-00004.parquet 150012550 e3a81d29eb3d1657e66a94af1ae2f41d494c7ffe7d89c6a987a5b4a8e820de5b
+file c90/train/shard-00005.parquet 15848761 4c27ea0a3ad12fb276195b2cac042cf55b1094a8067939efaf06ff0b885c1beb
+file c95/train/shard-00000.parquet 146936533 4030831d378f814dded43b473055cdedb0a26b4cdb0da2af49790a54c999df3e
+file c95/train/shard-00001.parquet 147370635 8a92aec54879ba68d6363e7e177feae33455299c8732d516a8235b60d88d3cb1
+file c95/train/shard-00002.parquet 147081075 e7464690c1369dd7a445927c817965d4f9626943e778c6b2683585b04fba44f5
+file c95/train/shard-00003.parquet 147278183 cd00c4fc1ea5043676abeb0c77b5a7f63bab7d847d5afffc130a7246f7b01639
+file c95/train/shard-00004.parquet 147087807 4adc9ed2b8cc0310154146226547cfe07a3fc6facaf2a5950ef166af086a03bd
+file c95/train/shard-00005.parquet 62380658 aff48c66eff2b6cb74e1223c3d3aecb5dd157246cfa6d37352701d2150c4ec18
+file c99/train/shard-00000.parquet 145983967 7af1f256cc5df2517442840773b129d191176c60f1642aeacdef41d7624d4fb4
+file c99/train/shard-00001.parquet 146108124 3bc0b0efb69a474cf10cce2119baedd29f60c21f9ee803c9e8ef1b831ef869cf
+file c99/train/shard-00002.parquet 145980179 1e9a6bfee9e83d511748bd6f35ee51ea6c07f19587bdcf697da28905cea0ba0a
+file c99/train/shard-00003.parquet 146172287 cbd5970f3841f0fa69e070ea155b81bee1376a8a7f5cd2594ce0eec548e7f7f2
+file c99/train/shard-00004.parquet 146037823 8842015f899ee2b65f8a81e02798f4063babb76ba3442d3ff389e076584b8b54
+file c99/train/shard-00005.parquet 86964083 e2e19eed4514f5d91fe3edb77aa05824bdb48ac9e3f380e1a8cee60aeddb545a
+file donor_eval.parquet 1440067 2635f6249d200ac12342604fbf948b8588220b43b7fb1db0b6a643d02fde731d
+file donor_test.parquet 1338204 79d1007f3dae4e1044799f0ad56324fa8300aa48c253a6f3dc85ddb10d5ac81e
+file lineage_eval.parquet 1443822 ac2f89af011945f18ef1c19148214b748bfe1a803d974a950b27bc5386bd937b
+file lineage_test.parquet 1449025 3b9b58a999d5f0709de8a91705c84412e27ea4f2f50d792d7e9b7ed6695bdc06
+file manifest.json 3314 9882239bae27b6f587c58f4f1efbc77b4003d727c161340d12cbde5bf205036c
+file people.parquet 18087 3e496ee545b5e43b304d69e8a6cdf03dc51b1a81fc96664f8ddfff346efc6936
+file random_eval.parquet 1518177 046fc2acafa30ce8c89b16a6e88db4d19550792e4441ed8ea680f117d18320c8
+file random_test.parquet 1515966 fc5cd3ea1f16115b5d771e078e39ecec26c46708bd5a94673637f982819e9734
+commit: 0aea8a69acd164bf792fc199a8c3ed2d265905ab
