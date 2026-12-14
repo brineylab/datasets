@@ -55,6 +55,13 @@ To drop a source or a species, filter the rows (or the `member_*` lists) on `sou
 
 **Source:** the build of branch `flyloft/48961772` of the antibody-corpus-rebuild project (flyloft campaign 48961772), staged under `params.toml`'s `stage` on bcr; it follows campaign cd7aeb4e. Human pairs come from OAS paired, PairedAbNGS (re-downloaded) and the lab's internal paired data (hdoverload, udaseq, sahd, hdflujoy; re-annotated from the original CSVs); a person whose earlier shard matched its routes reuses that shard. OAS paired data of other species keeps its own annotation (route `oas_nonhuman_paired`). L2677 and L6667 are not in the build.
 
+**Source pull dates** (from the run records of flyloft campaign 48961772, which staged the raw inputs; the build recorded no other pull date):
+- OAS paired and OAS non-human paired: units fetched from OPIG by the shard runs on 2026-12-11. A person whose cd7aeb4e shard matched its routes reuses that shard instead (80 OAS paired people), so its OAS data was pulled by campaign cd7aeb4e, 2026-11-24 to 2026-11-25.
+- PairedAbNGS: the AIRR archive re-downloaded from naturalantibody.com/paired-ab-ngs on 2026-12-11 (acquire run 6c530f49); persons seeded from cd7aeb4e (88 across the NaturalAb route) carry that campaign's 2026-11-24 to 2026-11-25 pull.
+- Internal CSVs: copied from `/mnt/data/shared/archive/AbLM_training_data/` (`HDfluJOY_SAHD_memory_AbLM.csv`, `HDfluJOY_SAHD_naive_AbLM.csv`, `HD_overload_pairs_Bcells_.csv`, `UDAseq_memory_250514.csv`, `_250610.csv`, `_250708.csv`) into the build root and re-annotated on 2026-12-11. These are lab files, not downloads; their dates are the lab's own file versions.
+
+**Clustering:** MMseqs2 built from master, commit `2a3dafc46f9a1bc79af96b4c11a24d63a7b0b4d4` (past release 18-8cc5c), as shipped in `datascience@1.2.0` and printed by `mmseqs version` in the staged build's `cluster-paired.json`. The sequence clustered is each pair's heavy and light variable-domain amino acids (`sequence_vdj_aa_heavy` followed by `sequence_vdj_aa_light`, FWR1 through FWR4 of each, concatenated with no separator), distinct sequences only. Every level runs `mmseqs linclust --min-seq-id <0.90|0.95|0.99|1.0> -c 0.8 --cov-mode 0 --linclust-version 1`, i.e. 80% coverage of both the shorter and the longer sequence (coverage mode 0), with the other parameters at MMseqs2 defaults. The levels are nested: c100 clusters all distinct sequences, and each lower level clusters the previous level's representatives only.
+
 **Held-out donors:** the four paired donors above, as the reporting and selection sets of the earlier paired release; no new paired donors. A pair whose heavy or light chain fails the filter is dropped whole. The dedup key is the heavy and light nucleotide sequence together.
 
 **Steps**, one job in `datascience@1.2.0`, staged under `<out>/.work/` so a rerun skips a finished piece:
@@ -74,6 +81,6 @@ Measured on the build: see the record. The staged build's shards and global stag
 
 - **L2677 and L6667 are never in the dataset**, in any form: they are reserved for cross-model comparison.
 - **Non-human rows are training data only:** every held-out row is human and abstar-annotated.
-- **The clustering is split for memory:** the paired set (about 5.7M pairs) clustered in one piece at every level, with linclust version 1 on the concatenated heavy and light variable-domain amino acids.
+- **The paired clustering is not split:** the paired set (6,054,285 distinct heavy+light amino-acid sequences before exclusions) fits one node, so every level was one linclust over the whole set, with no split by locus, V-gene family or shard. (The sibling `oplm-antibody-unpaired` is split by V-gene family for memory.)
 - **Training rows exclude** every row sharing a c100 cluster or a lineage with an eval or test row, and a nucleotide sequence already held by another person is kept once (held-out donors keep their copy). `manifest.parquet` counts both.
 - **Annotation quality filter:** `productive`, `vj_in_frame`, no stop codon, `locus` in IGH/IGK/IGL and the region fields non-null; the manifest counts what it removed.
