@@ -55,8 +55,11 @@ index = sorted(p.name for p in (g / corpus / "index").glob("*.parquet"))
 stamp = hashlib.md5("\n".join(index).encode()).hexdigest()[:12]
 assign = g / corpus / "splits" / stamp / "assign.parquet"
 assert assign.is_file(), assign
-shards = [s for (s,) in con.execute(f"SELECT DISTINCT shard FROM read_parquet('{assign}') ORDER BY 1").fetchall()]
-assert [s.replace("/", "-") + ".parquet" for s in shards] == index, "assignment and index disagree"
+# every indexed shard, including one the filter and dedup left empty: it has an index file but no row in the assignment
+shards = sorted(f"{f.name}/{d.name}" for f in (stage / "shards").iterdir() for d in f.iterdir() if f"{f.name}-{d.name}.parquet" in index)
+assert sorted(s.replace("/", "-") + ".parquet" for s in shards) == index, "shards and index disagree"
+assigned = {s for (s,) in con.execute(f"SELECT DISTINCT shard FROM read_parquet('{assign}')").fetchall()}
+assert assigned <= set(shards), "assignment names a shard the index lacks"
 path = {s: stage / "shards" / s / "post_filter.parquet" for s in shards}
 complete = {s: json.loads((stage / "shards" / s / "complete.json").read_text()) for s in shards}
 pins = {(c["annotator"], c["abstar_version"], c["germline_name"], c["germline_sha256"]) for c in complete.values()}
