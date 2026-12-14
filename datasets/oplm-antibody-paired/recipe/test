@@ -20,7 +20,7 @@ MEMBER_SEQ = ["member_sequences_heavy", "member_sequences_light"] if paired else
 MASK = [("sequence_heavy", "cdr_mask_aa_heavy", "locus_heavy"), ("sequence_light", "cdr_mask_aa_light", "locus_light")] if paired else [("sequence", "cdr_mask_aa", "locus")]
 TRAIN_COLUMNS = ["sequence_id", *SEQ, "person_id", "source", "species", "annotator", "member_ids", *MEMBER_SEQ,
                  "member_person_ids", "member_sources", "member_species", "member_annotators"]
-HELD_COLUMNS = ["sequence_id", *[c for m in MASK for c in m], "person_id", "source", "species", "annotator"]
+HELD_COLUMNS = ["sequence_id", *[c for seq, mask, locus in MASK for c in (seq, locus, mask)], "person_id", "source", "species", "annotator"]
 NEVER = ("L2677", "L6667")
 out, problems = Path(sys.argv[1]), []
 con = duckdb.connect()
