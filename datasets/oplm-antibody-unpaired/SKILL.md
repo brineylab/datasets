@@ -30,7 +30,7 @@ people.parquet  manifest.parquet
   - `member_ids`, `member_sequences`: every training row in the cluster, the representative first, the rest in `md5(sequence_id)` order;
   - per-row source: `person_id`, `source`, `species`, `annotator` for the representative, and `member_person_ids`, `member_sources`, `member_species`, `member_annotators` aligned with `member_ids`.
 
-  All four folders hold the same training rows, grouped differently. Shards hold up to 1,000,000 rows, row groups of 10,000, zstd; a cluster is never split over shards and rows follow a seeded shuffle, so any subset of shards is a uniform sample of clusters.
+  All four folders hold the same training rows, grouped differently. Shards hold up to 10,000,000 rows (the Hub lists a branch's tree in pages of 1,000 files, which the check reads as one page, so the dataset stays under 1,000 files), row groups of 10,000, zstd; a cluster is never split over shards and rows follow a seeded shuffle, so any subset of shards is a uniform sample of clusters.
 - **Held-out files**, 25,000 rows each, columns `sequence_id`, `sequence`, `locus`, `cdr_mask_aa`, `person_id`, `source`, `species`, `annotator`. `cdr_mask_aa` is one digit per residue of `sequence`: `0` framework, `1`, `2`, `3` the CDR.
   - `random`: whole c90 clusters of training donors; no training row shares their c90 cluster.
   - `lineage`: whole heavy-chain lineages of training donors; no training row shares a lineage with them. Lineages are heavy-chain only.
@@ -66,7 +66,7 @@ To drop a source or a species, filter the rows (or the `member_*` lists) on `sou
 2. **Stage B:** one bucket at a time, each level's clusters are aggregated into a representative and its members, shuffled by `md5` of the cluster id and cut into shards of `shard_rows`.
 3. The held-out files, `people.parquet` and `manifest.parquet` are written from the assignment table and the shards.
 
-`params.toml`: `corpus`, `stage`, `shard_rows = 1000000`, `bucket_rows = 30000000`, `pack_rows = 25000000`, `limit = 0`.
+`params.toml`: `corpus`, `stage`, `shard_rows = 10000000`, `bucket_rows = 30000000`, `pack_rows = 25000000`, `limit = 0`.
 
 **The test** checks: compression and file sizes; each level's columns, row count and member total against the manifest; the levels' rows strictly decreasing; the representative first in its member list; the six held-out files' columns, 25,000 rows, masks (digits, one per residue), loci, human species and abstar annotator; no held-out sequence id, amino-acid sequence or donor, and nothing from L2677/L6667, among the training members of c100 and c90.
 

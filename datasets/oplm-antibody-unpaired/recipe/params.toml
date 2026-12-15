@@ -2,7 +2,7 @@ corpus = "unpaired"
 # the staged build: every person's shard and the global stages, written by this repository's 00_shards and 01_global
 # (brineylab flyloft campaign 48961772, branch flyloft/48961772 of the antibody-corpus-rebuild project)
 stage = "/mnt/data/shared/flyloft/smburbach/antibody-corpus-rebuild/oplm-antibody-corpora-48961772/data"
-shard_rows = 1000000   # cluster rows per train shard
+shard_rows = 10000000  # cluster rows per train shard
 bucket_rows = 30000000 # training rows per hash bucket of c90 clusters (stage B's unit of memory)
 pack_rows = 25000000   # training rows per stage-A pack
 limit = 0              # 0 is the whole build; no dry-run subset is implemented
