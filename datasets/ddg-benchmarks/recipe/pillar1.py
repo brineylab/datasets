@@ -161,8 +161,8 @@ def _parse_chain_group(raw: str) -> tuple[str, ...]:
     s = raw.strip()
     if not s:
         return ()
-    if "," in s:
-        return tuple(p.strip() for p in s.split(",") if p.strip())
+    if "," in s or ";" in s:
+        return tuple(p.strip() for p in re.split(r"[,;]+", s) if p.strip())
     return tuple(ch for ch in s if not ch.isspace())
 
 
@@ -872,8 +872,10 @@ def build_pillar1(
     # Paired-crystal thermodynamic antisymmetry (skempi_antisym)
     print("[Pillar 1] Mining paired-crystal antisymmetry pairs...", flush=True)
     mut_by_sid_ck: dict[tuple[str, Any], dict[str, Any]] = {}
+    mut_by_eid: dict[str, dict[str, Any]] = {}
     for m in mutations:
         if m["benchmark"] == "skempi_v2":
+            mut_by_eid[m["entry_id"]] = m
             parsed = _parse_mut_set(m["mutations"])
             if parsed:
                 mut_by_sid_ck[(m["structure_id"], _canon_key(parsed))] = m
@@ -926,6 +928,13 @@ def build_pillar1(
                     ),
                 }
             )
+        fwd = mut_by_eid.get(pair["fwd_entry_id"])
+        if fwd is not None:
+            if "skempi_antisym" not in fwd["splits"]:
+                fwd["splits"].append("skempi_antisym")
+            ex_f = json.loads(fwd["extra_json"])
+            ex_f.setdefault("antisym_pair_ids", []).append(pair["pair_id"])
+            fwd["extra_json"] = json.dumps(ex_f, sort_keys=True)
 
     print(f"[Pillar 1] Done: {len(structures)} structures, {len(mutations)} mutations", flush=True)
     return structures, mutations, dict(dropped_counts)

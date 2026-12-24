@@ -27,7 +27,7 @@ _MUT_TOKEN_RE = re.compile(r"^([^:]+):([ACDEFGHIKLMNPQRSTVWY])(-?\d+)([A-Z]?)([A
 EXPECTED_BENCHMARKS: frozenset[str] = frozenset(
     {
         # Pillar 1
-        "skempi_v2", "ab_bind", "zemu", "skempi_antisym",
+        "skempi_v2", "ab_bind", "zemu",
         # Pillar 2
         "cr9114_h1", "cr9114_h3", "cr6261_h1",
         "koenig_g6_vegf", "warszawski_d44_lysozyme", "shanehsazzadeh_tz_her2",
@@ -105,11 +105,15 @@ def verify_dataset(out_dir: Path, *, check_floors: bool = True) -> None:
         assert "p4_hapten_1flr" in s_by_id and s_by_id["p4_hapten_1flr"]["has_hetatm_ligands"], "1FLR must preserve FLU ligand"
         for gly_sid in ("p2_5t3z", "p2_7uoj", "p2_3u4e"):
             assert gly_sid in s_by_id and s_by_id[gly_sid]["has_glycans"], f"{gly_sid} must preserve N-linked glycans"
+        assert s_by_id["p2_3u4e"]["n_glycan_residues"] == 13, f"3U4E glycan count mismatch: {s_by_id['p2_3u4e']['n_glycan_residues']}"
+        assert s_by_id["p2_5t3z"]["n_glycan_residues"] >= 80, f"5T3Z glycan count low: {s_by_id['p2_5t3z']['n_glycan_residues']}"
+        assert s_by_id["p2_7uoj"]["n_glycan_residues"] >= 35, f"7UOJ glycan count low: {s_by_id['p2_7uoj']['n_glycan_residues']}"
 
     m_rows = mt.to_pylist()
     seen_eids: set[str] = set()
     by_pillar: Counter[int] = Counter()
     by_bench: Counter[str] = Counter()
+    by_split: Counter[str] = Counter()
     by_pillar_rows: dict[int, list[dict]] = defaultdict(list)
 
     for m in m_rows:
@@ -138,6 +142,8 @@ def verify_dataset(out_dir: Path, *, check_floors: bool = True) -> None:
         p = int(m["pillar"])
         by_pillar[p] += 1
         by_bench[m["benchmark"]] += 1
+        for sp in m["splits"]:
+            by_split[sp] += 1
         by_pillar_rows[p].append(m)
 
     if check_floors:
@@ -149,6 +155,8 @@ def verify_dataset(out_dir: Path, *, check_floors: bool = True) -> None:
         assert mt.num_rows >= 180000, f"Total mutations floor failed: {mt.num_rows} < 180000"
         missing_benches = EXPECTED_BENCHMARKS - set(by_bench.keys())
         assert not missing_benches, f"Missing expected benchmarks: {sorted(missing_benches)}"
+        assert by_split["skempi_antisym"] >= 20, f"skempi_antisym split floor failed: {by_split['skempi_antisym']}"
+        assert by_split["zemu"] >= 1000, f"zemu split floor failed: {by_split['zemu']}"
 
     # Coordinate-level verification via gemmi on stratified sample (>=100 mutations across all pillars & formats)
     rng = random.Random(2026)

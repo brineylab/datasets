@@ -529,11 +529,35 @@ def clean_structure_gemmi(
                 ch_obj.add_residue(cres)
 
     kept_set = set(paratope_chains) | set(antigen_chains)
+    chain_has_aa: dict[str, bool] = defaultdict(bool)
+    chain_has_sugar: dict[str, bool] = defaultdict(bool)
+    for ch in model:
+        for res in ch:
+            rname = res.name.strip().upper()
+            if rname in GLYCAM_SUGARS:
+                chain_has_sugar[ch.name] = True
+            elif rname in AA_3TO1 and res.find_atom("N", "*") and res.find_atom("CA", "*") and res.find_atom("C", "*"):
+                chain_has_aa[ch.name] = True
+    sugar_only = {c for c, has_s in chain_has_sugar.items() if has_s and not chain_has_aa[c]}
+    linked_sugars: set[str] = set()
+    frontier = set(kept_set)
+    while frontier:
+        nxt: set[str] = set()
+        for conn in st.connections:
+            c1, c2 = conn.partner1.chain_name, conn.partner2.chain_name
+            if c1 in frontier and c2 in sugar_only and c2 not in linked_sugars:
+                linked_sugars.add(c2)
+                nxt.add(c2)
+            if c2 in frontier and c1 in sugar_only and c1 not in linked_sugars:
+                linked_sugars.add(c1)
+                nxt.add(c1)
+        frontier = nxt
+    keep_chains = kept_set | linked_sugars
     excluded = (WATER_NAMES | CRYSTAL_ARTIFACTS | PHASING_IONS) - set(keep_ligands)
 
     for c_idx in range(len(model) - 1, -1, -1):
         ch = model[c_idx]
-        if ch.name not in kept_set:
+        if ch.name not in keep_chains:
             del model[c_idx]
             continue
         for r_idx in range(len(ch) - 1, -1, -1):
@@ -552,6 +576,11 @@ def clean_structure_gemmi(
     missing_chains = [c for c in [*paratope_chains, *antigen_chains] if model.find_chain(c) is None]
     if missing_chains:
         raise ValueError(f"{path}: kept chains missing {missing_chains} (present: {[c.name for c in model]})")
+
+    for idx_c in range(len(st.connections) - 1, -1, -1):
+        conn = st.connections[idx_c]
+        if conn.partner1.chain_name not in keep_chains or conn.partner2.chain_name not in keep_chains:
+            del st.connections[idx_c]
 
     st.setup_entities()
     st.assign_label_seq_id()
