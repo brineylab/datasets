@@ -191,7 +191,7 @@ def _parse_atlas_single_token(tok: str) -> tuple[str, int, str, str] | None:
     return m.group(1).upper(), int(m.group(2)), m.group(3).upper(), m.group(4).upper()
 
 
-def _struct_row_p4(
+def _struct_row(
     sid: str,
     pdb_id: str,
     para: tuple[str, ...],
