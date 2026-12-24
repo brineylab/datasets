@@ -1,0 +1,31 @@
+---
+dataset: ddg-benchmarks
+version: 1.0.0
+hub: brineylab/ddg-benchmarks
+branch: candidate-e57306ce5d868eaf867d1e8f96c915ac9132d929
+commit: e6ee00ac89531e6c45a2614ffef35a89bb5eeb96
+tree: e57306ce5d868eaf867d1e8f96c915ac9132d929
+tools: datascience@1.2.0
+runner: flyloft bcr 8cpus-32G
+host: cpu-beadie-0.slurm-workers-slurm.slurm.svc.cluster.local
+started: 2026-12-24T18:11:44Z
+exit: 0
+---
+pyxis: importing docker image: ghcr.io#brineylab/toolshed/datascience:1.2.0
+pyxis: imported docker image: ghcr.io#brineylab/toolshed/datascience:1.2.0
+host: cpu-beadie-0.slurm-workers-slurm.slurm.svc.cluster.local
+[Pillar 1] Downloading SKEMPI v2, AB-Bind M1101, and ZEMu assets...
+[Pillar 1] Mining paired-crystal antisymmetry pairs...
+[Pillar 1] Done: 417 structures, 7422 mutations
+[Pillar 2] Downloading RCSB mmCIFs, eLife landscapes, FLAb, and AbAgym...
+[Pillar 2] Done: 10 structures, 140915 mutations
+[Pillar 3] Downloading RCSB mmCIFs, MoCHI xlsx, Starr, BindingGYM, AbAgym, and FLAb...
+[Pillar 3] Done: 24 structures, 20553 mutations
+[Pillar 4] Downloading Cao 2022, ATLAS, VHH, and 4-4-20 hapten assets...
+[Pillar 4] Done: 52 structures, 19794 mutations
+Built ddg-benchmarks: 503 structures, 188684 mutations (P1=7422, P2=140915, P3=20553, P4=19794)
+ddg-benchmarks test passed: 503 structures, 188684 mutations (P1=7422, P2=140915, P3=20553, P4=19794), verified 120 coordinate targets across 57 structures
+file _snapshot.parquet 13579 290d92c04b191ccb9aaae5d7f9746cc77ac6375c444e140a66b857bbbf313fc9
+file mutations.parquet 4914647 940638c4e044ba394a0fbdbf7e7d226b50b52ae31fee36610a6657fde26155ad
+file structures.parquet 47834515 15edd5ac64aa78236604eb13cf65a44b845b3ce642933607bcdc15767446d192
+commit: e6ee00ac89531e6c45a2614ffef35a89bb5eeb96

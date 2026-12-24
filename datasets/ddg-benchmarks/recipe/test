@@ -1,0 +1,202 @@
+#!/usr/bin/env -S python3 -I
+"""Validate a built ddg-benchmarks directory: schemas, FK integrity, floors, glycans/ligands, and WT coordinates."""
+
+from __future__ import annotations
+
+import json
+import math
+import random
+import re
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+import gemmi
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+sys.dont_write_bytecode = True
+RECIPE_DIR = Path(__file__).resolve().parent
+if str(RECIPE_DIR) not in sys.path:
+    sys.path.insert(0, str(RECIPE_DIR))
+
+from common import AA_3TO1, MUTATIONS_SCHEMA, STRUCTURES_SCHEMA, ResidueKey  # noqa: E402
+
+_MUT_TOKEN_RE = re.compile(r"^([^:]+):([ACDEFGHIKLMNPQRSTVWY])(-?\d+)([A-Z]?)([ACDEFGHIKLMNPQRSTVWY])$")
+
+EXPECTED_BENCHMARKS: frozenset[str] = frozenset(
+    {
+        # Pillar 1
+        "skempi_v2", "ab_bind", "zemu",
+        # Pillar 2
+        "cr9114_h1", "cr9114_h3", "cr6261_h1",
+        "koenig_g6_vegf", "warszawski_d44_lysozyme", "shanehsazzadeh_tz_her2",
+        "abagym_hiv_vrc01", "abagym_hiv_10_1074", "abagym_hiv_pgt121", "abagym_hiv_pg9",
+        # Pillar 3
+        "mochi_psd95_pdz3", "mochi_grb2_sh3", "mochi_gb1_igg",
+        "mochi_kras_raf1", "mochi_kras_pik3cg", "mochi_kras_ralgds",
+        "mochi_kras_darpin_k27", "mochi_kras_darpin_k55",
+        "starr_rbd_ace2",
+        "bgym_bh3_bclxl", "bgym_bh3_mcl1", "bgym_5a12_ang2", "bgym_zdomain_zpa963", "bgym_cd19_fmc63",
+        "abagym_s309", "abagym_ly1404", "abagym_fi6v", "abagym_lassa_121f", "abagym_tanezumab", "abagym_cetuximab",
+        "flab_hutchinson_d44", "flab_rosace_adalimumab", "flab_rosace_golimumab", "flab_shane_tz_dsf",
+        # Pillar 4
+        "cao2022_h3_mb", "cao2022_trka_mb", "cao2022_fgfr2_mb", "cao2022_egfrn_mb", "cao2022_egfrc_mb",
+        "cao2022_pdgfr_mb", "cao2022_insulinr_mb", "cao2022_igf1r_mb", "cao2022_tie2_mb", "cao2022_il7ra_mb",
+        "cao2022_cd3d_mb", "cao2022_tgfb_mb", "cao2022_virb8_mb", "cao2022_lcb1", "cao2022_lcb3",
+        "atlas_tcr_pmhc", "vhh_skempi_egfr", "vhh_sulea_a26_tm", "vhh_nbthermo_1op9", "vhh_nbthermo_4krl",
+        "hapten_4420_titeseq", "hapten_4420_flow",
+    }
+)
+
+
+def _residue_map_from_text(structure_text: str, fmt: str) -> dict[ResidueKey, str]:
+    if fmt == "cif":
+        doc = gemmi.cif.read_string(structure_text)
+        st = gemmi.make_structure_from_block(doc.sole_block())
+    elif fmt == "pdb":
+        st = gemmi.read_pdb_string(structure_text)
+    else:
+        raise AssertionError(f"Unexpected structure format: {fmt!r}")
+    out: dict[ResidueKey, str] = {}
+    for res_ch in st[0]:
+        for res in res_ch:
+            rname = res.name.strip().upper()
+            aa1 = AA_3TO1.get(rname)
+            if aa1 and res.find_atom("N", "*") and res.find_atom("CA", "*") and res.find_atom("C", "*"):
+                icode = "" if res.seqid.icode in (" ", "\x00", "") else res.seqid.icode.strip()
+                out[ResidueKey(res_ch.name, int(res.seqid.num), icode)] = aa1
+    return out
+
+
+def verify_dataset(out_dir: Path, *, check_floors: bool = True) -> None:
+    out_dir = Path(out_dir).resolve()
+    s_path = out_dir / "structures.parquet"
+    m_path = out_dir / "mutations.parquet"
+    snap_path = out_dir / "_snapshot.parquet"
+    for p in (s_path, m_path, snap_path):
+        assert p.is_file(), f"Missing output file: {p}"
+
+    st = pq.read_table(s_path)
+    mt = pq.read_table(m_path)
+    snap = pq.read_table(snap_path)
+
+    assert st.schema.equals(STRUCTURES_SCHEMA), f"structures schema mismatch: {st.schema} != {STRUCTURES_SCHEMA}"
+    assert mt.schema.equals(MUTATIONS_SCHEMA), f"mutations schema mismatch: {mt.schema} != {MUTATIONS_SCHEMA}"
+    assert snap.schema.equals(pa.schema([("manifest", pa.string())])), f"snapshot schema mismatch: {snap.schema}"
+    assert snap.num_rows == 1, f"Expected 1 snapshot row, got {snap.num_rows}"
+
+    manifest = json.loads(snap["manifest"][0].as_py())
+    assert manifest["num_structures"] == st.num_rows, "Snapshot num_structures mismatch"
+    assert manifest["num_mutations"] == mt.num_rows, "Snapshot num_mutations mismatch"
+
+    s_rows = st.to_pylist()
+    s_by_id = {}
+    for s in s_rows:
+        sid = s["structure_id"]
+        assert sid and sid not in s_by_id, f"Invalid/duplicate structure_id: {sid!r}"
+        assert s["structure_text"].strip(), f"Empty structure_text for {sid}"
+        assert s["format"] in ("cif", "pdb"), f"Bad format for {sid}: {s['format']!r}"
+        assert len(s["paratope_chains"]) >= 1 and len(s["antigen_chains"]) >= 1, f"Empty chains for {sid}"
+        s_by_id[sid] = s
+
+    # Verify glycan & hapten preservation markers on real runs
+    if check_floors:
+        assert "p4_hapten_1flr" in s_by_id and s_by_id["p4_hapten_1flr"]["has_hetatm_ligands"], "1FLR must preserve FLU ligand"
+        for gly_sid in ("p2_5t3z", "p2_7uoj", "p2_3u4e"):
+            assert gly_sid in s_by_id and s_by_id[gly_sid]["has_glycans"], f"{gly_sid} must preserve N-linked glycans"
+        assert s_by_id["p2_3u4e"]["n_glycan_residues"] == 13, f"3U4E glycan count mismatch: {s_by_id['p2_3u4e']['n_glycan_residues']}"
+        assert s_by_id["p2_5t3z"]["n_glycan_residues"] >= 80, f"5T3Z glycan count low: {s_by_id['p2_5t3z']['n_glycan_residues']}"
+        assert s_by_id["p2_7uoj"]["n_glycan_residues"] >= 35, f"7UOJ glycan count low: {s_by_id['p2_7uoj']['n_glycan_residues']}"
+
+    m_rows = mt.to_pylist()
+    seen_eids: set[str] = set()
+    by_pillar: Counter[int] = Counter()
+    by_bench: Counter[str] = Counter()
+    by_split: Counter[str] = Counter()
+    by_pillar_rows: dict[int, list[dict]] = defaultdict(list)
+
+    for m in m_rows:
+        eid = m["entry_id"]
+        assert eid and eid not in seen_eids, f"Duplicate/empty entry_id: {eid!r}"
+        seen_eids.add(eid)
+        assert m["structure_id"] in s_by_id, f"Unknown FK structure_id {m['structure_id']!r} in {eid!r}"
+        assert m["splits"] and len(m["splits"]) >= 1, f"Empty splits in {eid!r}"
+        arity = int(m["arity"])
+        mut_s = m["mutations"]
+        if arity == 0:
+            assert mut_s == "WT", f"Expected 'WT' for arity=0, got {mut_s!r}"
+        else:
+            toks = mut_s.split(",")
+            assert len(toks) == arity, f"Arity mismatch in {eid!r}: arity={arity}, muts={mut_s!r}"
+            for tok in toks:
+                assert _MUT_TOKEN_RE.match(tok), f"Malformed mutation token {tok!r} in {eid!r}"
+
+        val_bind, val_stab = m["ddg_exp"], m["ddg_stability_exp"]
+        assert val_bind is not None or val_stab is not None, f"Both ddg_exp and ddg_stability_exp are null in {eid!r}"
+        if val_bind is not None:
+            assert math.isfinite(val_bind), f"Non-finite ddg_exp in {eid!r}"
+        if val_stab is not None:
+            assert math.isfinite(val_stab), f"Non-finite ddg_stability_exp in {eid!r}"
+
+        p = int(m["pillar"])
+        by_pillar[p] += 1
+        by_bench[m["benchmark"]] += 1
+        for sp in m["splits"]:
+            by_split[sp] += 1
+        by_pillar_rows[p].append(m)
+
+    if check_floors:
+        assert st.num_rows >= 420, f"Structure floor failed: {st.num_rows} < 420"
+        assert by_pillar[1] >= 6500, f"Pillar 1 floor failed: {by_pillar[1]} < 6500"
+        assert by_pillar[2] >= 135000, f"Pillar 2 floor failed: {by_pillar[2]} < 135000"
+        assert by_pillar[3] >= 18000, f"Pillar 3 floor failed: {by_pillar[3]} < 18000"
+        assert by_pillar[4] >= 19000, f"Pillar 4 floor failed: {by_pillar[4]} < 19000"
+        assert mt.num_rows >= 180000, f"Total mutations floor failed: {mt.num_rows} < 180000"
+        missing_benches = EXPECTED_BENCHMARKS - set(by_bench.keys())
+        assert not missing_benches, f"Missing expected benchmarks: {sorted(missing_benches)}"
+        assert by_split["skempi_antisym"] >= 20, f"skempi_antisym split floor failed: {by_split['skempi_antisym']}"
+        assert by_split["zemu"] >= 1000, f"zemu split floor failed: {by_split['zemu']}"
+
+    # Coordinate-level verification via gemmi on stratified sample (>=100 mutations across all pillars & formats)
+    rng = random.Random(2026)
+    sample: list[dict] = []
+    for p, prows in sorted(by_pillar_rows.items()):
+        non_wt = [r for r in prows if int(r["arity"]) >= 1]
+        k = min(len(non_wt), 30)
+        sample.extend(rng.sample(non_wt, k))
+    if check_floors:
+        assert len(sample) >= 100, f"Sample too small: {len(sample)}"
+
+    parsed_struct_cache: dict[str, dict[ResidueKey, str]] = {}
+    for m in sample:
+        sid = m["structure_id"]
+        if sid not in parsed_struct_cache:
+            s = s_by_id[sid]
+            parsed_struct_cache[sid] = _residue_map_from_text(s["structure_text"], s["format"])
+        rmap = parsed_struct_cache[sid]
+        for tok in m["mutations"].split(","):
+            mtch = _MUT_TOKEN_RE.fullmatch(tok)
+            assert mtch is not None, f"Bad sampled token {tok!r}"
+            rk = ResidueKey(mtch.group(1), int(mtch.group(3)), mtch.group(4))
+            wt1 = mtch.group(2)
+            assert rmap.get(rk) == wt1, f"WT mismatch in {m['entry_id']}: {rk} expected {wt1}, structure has {rmap.get(rk)}"
+
+    print(
+        f"ddg-benchmarks test passed: {st.num_rows} structures, {mt.num_rows} mutations "
+        f"(P1={by_pillar[1]}, P2={by_pillar[2]}, P3={by_pillar[3]}, P4={by_pillar[4]}), "
+        f"verified {len(sample)} coordinate targets across {len(parsed_struct_cache)} structures",
+        flush=True,
+    )
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print("usage: recipe/test <out_dir>", file=sys.stderr)
+        return 2
+    verify_dataset(Path(sys.argv[1]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
