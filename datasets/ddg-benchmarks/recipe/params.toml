@@ -16,7 +16,7 @@ skempi_pdbs_url = "https://life.bsc.es/pid/skempi2/database/download/SKEMPI2_PDB
 ab_bind_csv_url = "https://raw.githubusercontent.com/sarahsirin/AB-Bind-Database/master/AB-Bind_experimental_data.csv"
 ab_bind_pdb_base_url = "https://raw.githubusercontent.com/sarahsirin/AB-Bind-Database/master"
 zemu_table_url = "https://raw.githubusercontent.com/Kortemme-Lab/flex_ddG_analysis/master/table-zemu-filtered.csv"
-zemu_chains_url = "https://raw.githubusercontent.com/Kortemme-Lab/flex_ddG_analysis/master/ZEMu_chains_to_move.csv"
+zemu_chains_url = "https://raw.githubusercontent.com/Kortemme-Lab/flex_ddG_analysis/master/ppi_ddG_database/ZEMu_chains_to_move.csv"
 
 # Pillar 2: Antibody affinity maturation, epistasis & HIV-1 bnAbs
 cr9114_elife_url = "https://cdn.elifesciences.org/articles/71393/elife-71393-fig1-data1-v3.csv"
@@ -25,8 +25,8 @@ abagym_iface_url = "https://raw.githubusercontent.com/3BioCompBio/AbAgym/main/Ab
 flab_binding_base_url = "https://raw.githubusercontent.com/Graylab/FLAb/main/data/binding"
 
 # Pillar 3: MoCHI folding-vs-binding & large-scale DMS meta-benchmarks
-faure_moesm10_url = "https://static-content.springer.com/esm/art%3A10.1038%2Fs41586-022-04586-4/MediaObjects/41586_2022_4586_MOESM10_ESM.xlsx"
-weng_kras_moesm6_url = "https://static-content.springer.com/esm/art%3A10.1038%2Fs41586-023-06954-0/MediaObjects/41586_2023_6954_MOESM6_ESM.xlsx"
+faure_moesm10_url = "https://raw.githubusercontent.com/lehner-lab/allostery_pathogenicity/main/data/paper_supplements/domains_andre/41586_2022_4586_MOESM10_ESM.xlsx"
+weng_kras_mavedb_base_url = "https://api.mavedb.org/api/v1/score-sets"
 allostery_pdz3_url = "https://raw.githubusercontent.com/lehner-lab/allostery_pathogenicity/main/data/cleaned_ddg/pdz3_ddg_cleaned.csv"
 allostery_sh3_url = "https://raw.githubusercontent.com/lehner-lab/allostery_pathogenicity/main/data/cleaned_ddg/sh3_ddg_cleaned.csv"
 bloom_ace2_csv_url = "https://media.githubusercontent.com/media/jbloomlab/SARS-CoV-2-RBD_DMS/master/results/single_mut_effects/single_mut_effects.csv"

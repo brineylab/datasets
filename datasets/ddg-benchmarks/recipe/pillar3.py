@@ -6,7 +6,9 @@ import ast
 import csv
 import io
 import json
+import math
 import random
+import re
 import zipfile
 from collections import defaultdict
 from pathlib import Path
@@ -42,6 +44,51 @@ def _median(vals: list[float]) -> float:
     if n == 0:
         return 0.0
     return s[n // 2] if n % 2 == 1 else 0.5 * (s[n // 2 - 1] + s[n // 2])
+
+
+_AA3_TITLE_TO_1: dict[str, str] = {v.capitalize(): k for k, v in AA_1TO3.items()}
+_HGVS_PRO_RE = re.compile(r"p\.([A-Z][a-z]{2})(\d+)([A-Z][a-z]{2})")
+
+
+def _parse_mavedb_kras_scores(csv_text: str) -> list[dict[str, Any]]:
+    """Parse MaveDB KRAS ddG score CSV and recompute BH-FDR confidence flags."""
+    parsed: list[dict[str, Any]] = []
+    pvals: list[float] = []
+    for row in csv.DictReader(io.StringIO(csv_text)):
+        score = parse_float(row.get("score"))
+        std = parse_float(row.get("std"))
+        if score is None or std is None:
+            continue
+        m = _HGVS_PRO_RE.fullmatch((row.get("hgvs_pro") or "").strip())
+        if not m:
+            continue
+        wt1 = _AA3_TITLE_TO_1.get(m.group(1))
+        mt1 = _AA3_TITLE_TO_1.get(m.group(3))
+        if wt1 is None or mt1 is None or wt1 == mt1:
+            continue
+        pos = int(m.group(2))
+        p = math.erfc(abs(score / std) / math.sqrt(2.0)) if std > 0 else 1.0
+        pvals.append(p)
+        parsed.append(
+            {
+                "Pos_real": str(pos),
+                "wt_codon": wt1,
+                "mt_codon": mt1,
+                "id": f"{wt1}{pos}{mt1}",
+                "mean_kcal/mol": str(score),
+                "std_kcal/mol": str(std),
+                "ddg_conf": False,
+            }
+        )
+    n = len(pvals)
+    if n:
+        order = sorted(range(n), key=lambda i: pvals[i])
+        running = 1.0
+        for rank_desc, idx in enumerate(reversed(order)):
+            rank = n - rank_desc
+            running = min(running, pvals[idx] * n / rank)
+            parsed[idx]["ddg_conf"] = running < 0.05
+    return parsed
 
 
 def _struct_row(
@@ -98,7 +145,6 @@ def build_pillar3(
     cif_gz_by_pdb = {pdb: dl.fetch_file(f"{rcsb_base}/{pdb}.cif.gz", f"raw/rcsb/{pdb}.cif.gz") for pdb in pdbs}
 
     faure_xlsx = dl.fetch_file(params["faure_moesm10_url"], "raw/p3/faure_moesm10.xlsx")
-    kras_xlsx = dl.fetch_file(params["weng_kras_moesm6_url"], "raw/p3/kras_moesm6.xlsx")
     pdz3_ref = {
         r["id_old"].strip(): r
         for r in csv.DictReader(io.StringIO(dl.fetch_text(params["allostery_pdz3_url"], "raw/p3/pdz3_ddg_cleaned.csv")))
@@ -225,33 +271,31 @@ def build_pillar3(
                 }
             )
 
-    # 2. Weng 2024 KRAS MoCHI TableS5 across 5 partners
-    k_rows = read_xlsx_sheet_rows(kras_xlsx, sheet_index=2)
-    k_hdr = k_rows[0]
-    k_idx = {h: i for i, h in enumerate(k_hdr)}
+    # 2. Weng 2024 KRAS MoCHI ddG across 5 partners (MaveDB urn:mavedb:00000115)
+    mavedb_base = params["weng_kras_mavedb_base_url"].rstrip("/")
     kras_fold: dict[str, tuple[float, float | None]] = {}
-    kras_bind: dict[str, list[dict[str, str]]] = defaultdict(list)
+    kras_bind: dict[str, list[dict[str, Any]]] = defaultdict(list)
     wt_kras_by_pos: dict[int, str] = {}
 
-    for row in k_rows[1:]:
-        if len(row) < len(k_hdr):
-            continue
-        pos_s = row[k_idx["Pos_real"]]
-        if pos_s in ("", "NA"):
-            continue
-        pos = int(pos_s)
-        wt1, mt1 = row[k_idx["wt_codon"]].strip(), row[k_idx["mt_codon"]].strip()
-        assay, mid = row[k_idx["assay"]].strip(), row[k_idx["id"]].strip()
-        if wt1 in AA_1TO3:
-            wt_kras_by_pos[pos] = wt1
-        if assay == "folding" and mt1 != wt1:
-            fv = parse_float(row[k_idx["mean_kcal/mol"]])
-            fsd = parse_float(row[k_idx["std_kcal/mol"]])
-            if fv is not None:
-                kras_fold[mid] = (fv, fsd)
-        elif assay in {"RAF1", "PIK3CG", "RALGDS", "DARPin K27", "DARPin K55"}:
-            if row[k_idx["ddG_conf"]].strip() == "1" and mt1 != wt1:
-                kras_bind[assay].append({h: row[i] for h, i in k_idx.items()})
+    fold_csv = dl.fetch_text(f"{mavedb_base}/urn:mavedb:00000115-a-7/scores", "raw/p3/kras_mavedb_folding.csv")
+    for rec in _parse_mavedb_kras_scores(fold_csv):
+        wt_kras_by_pos[int(rec["Pos_real"])] = rec["wt_codon"]
+        kras_fold[rec["id"]] = (float(rec["mean_kcal/mol"]), float(rec["std_kcal/mol"]))
+
+    kras_mavedb_urns = [
+        ("RAF1", "urn:mavedb:00000115-a-6"),
+        ("PIK3CG", "urn:mavedb:00000115-a-4"),
+        ("RALGDS", "urn:mavedb:00000115-a-5"),
+        ("DARPin K27", "urn:mavedb:00000115-a-2"),
+        ("DARPin K55", "urn:mavedb:00000115-a-1"),
+    ]
+    for assay, urn in kras_mavedb_urns:
+        suffix = urn.split("-")[-1]
+        bind_csv = dl.fetch_text(f"{mavedb_base}/{urn}/scores", f"raw/p3/kras_mavedb_{suffix}.csv")
+        for rec in _parse_mavedb_kras_scores(bind_csv):
+            wt_kras_by_pos[int(rec["Pos_real"])] = rec["wt_codon"]
+            if rec["ddg_conf"]:
+                kras_bind[assay].append(rec)
 
     kras_partners = [
         ("RAF1", "mochi_kras_raf1", "6VJJ", ("A",), ("B",), "A"),

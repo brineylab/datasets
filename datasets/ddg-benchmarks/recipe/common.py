@@ -206,8 +206,15 @@ class DownloadTracker:
                     break
                 except (urllib.error.URLError, TimeoutError, OSError) as exc:
                     last_err = exc
+                    if isinstance(exc, urllib.error.HTTPError) and exc.code == 404:
+                        break
                     if attempt + 1 < self.retries:
-                        time.sleep(min(20.0, 2.0 * (attempt + 1)))
+                        delay = (
+                            min(30.0, 4.0 * (attempt + 1))
+                            if isinstance(exc, urllib.error.HTTPError) and exc.code in (429, 503)
+                            else min(20.0, 2.0 * (attempt + 1))
+                        )
+                        time.sleep(delay)
             if last_err is not None:
                 raise RuntimeError(f"Failed to download {url!r}: {last_err}") from last_err
         self.digests[rel_dest] = {
