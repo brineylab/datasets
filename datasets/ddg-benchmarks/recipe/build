@@ -1,0 +1,150 @@
+#!/usr/bin/env -S python3 -I
+"""Build the unified brineylab/ddg-benchmarks Parquet dataset across Pillars 1-4."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import pickle
+import sys
+import tomllib
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import pyarrow as pa
+
+sys.dont_write_bytecode = True
+RECIPE_DIR = Path(__file__).resolve().parent
+if str(RECIPE_DIR) not in sys.path:
+    sys.path.insert(0, str(RECIPE_DIR))
+
+from common import (  # noqa: E402
+    MUTATIONS_SCHEMA,
+    SCHEMA_VERSION,
+    STRUCTURES_SCHEMA,
+    DownloadTracker,
+    write_parquet_atomic,
+)
+from pillar1 import build_pillar1  # noqa: E402
+from pillar2 import build_pillar2  # noqa: E402
+from pillar3 import build_pillar3  # noqa: E402
+from pillar4 import build_pillar4  # noqa: E402
+
+
+def _run_or_resume_pillar(
+    name: str,
+    builder_fn: Any,
+    params: dict[str, Any],
+    work_dir: Path,
+    dl: DownloadTracker,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
+    ckpt = work_dir / f"{name}.ckpt.pkl"
+    if ckpt.is_file():
+        print(f"[{name}] Resuming from checkpoint {ckpt.name}", flush=True)
+        with ckpt.open("rb") as fh:
+            payload = pickle.load(fh)
+        dl.digests.update(payload.get("digests", {}))
+        return payload["structures"], payload["mutations"], payload["dropped"]
+
+    structs, muts, dropped = builder_fn(params, work_dir, dl)
+    tmp_ckpt = work_dir / f".{name}.ckpt.pkl.tmp"
+    with tmp_ckpt.open("wb") as fh:
+        pickle.dump(
+            {"structures": structs, "mutations": muts, "dropped": dropped, "digests": dl.digests},
+            fh,
+            protocol=pickle.HIGHEST_PROTOCOL,
+        )
+    tmp_ckpt.replace(ckpt)
+    return structs, muts, dropped
+
+
+def build_dataset(out_dir: Path) -> None:
+    out_dir = Path(out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    work_dir = out_dir / ".work"
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    params = tomllib.loads((RECIPE_DIR / "params.toml").read_text(encoding="utf-8"))
+    dl = DownloadTracker(
+        work_dir,
+        timeout_s=float(params.get("request_timeout_s", 240.0)),
+        retries=int(params.get("download_retries", 4)),
+    )
+
+    all_structures: list[dict[str, Any]] = []
+    all_mutations: list[dict[str, Any]] = []
+    all_dropped: dict[str, int] = {}
+
+    for p_name, p_fn in (
+        ("pillar1", build_pillar1),
+        ("pillar2", build_pillar2),
+        ("pillar3", build_pillar3),
+        ("pillar4", build_pillar4),
+    ):
+        structs, muts, dropped = _run_or_resume_pillar(p_name, p_fn, params, work_dir, dl)
+        all_structures.extend(structs)
+        all_mutations.extend(muts)
+        all_dropped.update(dropped)
+
+    all_structures.sort(key=lambda r: str(r["structure_id"]))
+    all_mutations.sort(key=lambda r: (int(r["pillar"]), str(r["benchmark"]), str(r["structure_id"]), str(r["entry_id"])))
+
+    # Referential and primary-key integrity checks before writing Parquet.
+    seen_sids: set[str] = set()
+    for s in all_structures:
+        sid = str(s["structure_id"])
+        if sid in seen_sids:
+            raise ValueError(f"Duplicate structure_id: {sid!r}")
+        seen_sids.add(sid)
+
+    seen_eids: set[str] = set()
+    for m in all_mutations:
+        eid = str(m["entry_id"])
+        if eid in seen_eids:
+            raise ValueError(f"Duplicate entry_id: {eid!r}")
+        seen_eids.add(eid)
+        if str(m["structure_id"]) not in seen_sids:
+            raise ValueError(f"Mutation {eid!r} references missing structure_id {m['structure_id']!r}")
+
+    write_parquet_atomic(all_structures, STRUCTURES_SCHEMA, out_dir / "structures.parquet")
+    write_parquet_atomic(all_mutations, MUTATIONS_SCHEMA, out_dir / "mutations.parquet")
+
+    by_pillar = Counter(str(m["pillar"]) for m in all_mutations)
+    by_benchmark = Counter(str(m["benchmark"]) for m in all_mutations)
+    by_split = Counter(sp for m in all_mutations for sp in m["splits"])
+    by_target = Counter(str(m["target_type"]) for m in all_mutations)
+
+    manifest = {
+        "schema_version": SCHEMA_VERSION,
+        "built_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "params": params,
+        "num_structures": len(all_structures),
+        "num_mutations": len(all_mutations),
+        "by_pillar": dict(sorted(by_pillar.items())),
+        "by_benchmark": dict(sorted(by_benchmark.items())),
+        "by_split": dict(sorted(by_split.items())),
+        "by_target_type": dict(sorted(by_target.items())),
+        "dropped_counts": dict(sorted(all_dropped.items())),
+        "source_digests": dict(sorted(dl.digests.items())),
+    }
+    snap_schema = pa.schema([("manifest", pa.string())])
+    write_parquet_atomic([{"manifest": json.dumps(manifest, indent=2, sort_keys=True)}], snap_schema, out_dir / "_snapshot.parquet")
+
+    print(
+        f"Built ddg-benchmarks: {len(all_structures)} structures, {len(all_mutations)} mutations "
+        f"(P1={by_pillar['1']}, P2={by_pillar['2']}, P3={by_pillar['3']}, P4={by_pillar['4']})",
+        flush=True,
+    )
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print("usage: recipe/build <out_dir>", file=sys.stderr)
+        return 2
+    build_dataset(Path(sys.argv[1]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
